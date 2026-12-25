@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Личный планировщик</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="planner">
+    <header class="page-header">
+      <h1>Планировщик</h1>
+      <div class="header-actions">
+        <div class="view-switch" role="group" aria-label="Вид календаря">
+          <button type="button" data-view="week" aria-pressed="true">Неделя</button>
+          <button type="button" data-view="month" aria-pressed="false">Месяц</button>
+        </div>
+        <button type="button" class="primary" id="add-entry" disabled>Добавить</button>
+        <button type="button" id="open-data" disabled>Данные</button>
+      </div>
+    </header>
+
+    <div id="storage-problem" class="notice" hidden>
+      <p role="alert"></p>
+      <button type="button" id="retry-storage">Повторить загрузку</button>
+    </div>
+    <p id="action-status" class="visually-hidden" role="status"></p>
+
+    <section class="calendar" aria-labelledby="period">
+      <div class="calendar-header">
+        <h2 id="period" aria-live="polite"></h2>
+        <div class="navigation" role="group" aria-label="Переход между датами">
+          <button type="button" id="previous" aria-label="Предыдущая неделя">‹</button>
+          <button type="button" id="today">Сегодня</button>
+          <button type="button" id="next" aria-label="Следующая неделя">›</button>
+        </div>
+      </div>
+      <div class="filters" role="group" aria-label="Разделы">
+        <button type="button" data-section="all" aria-pressed="true">Все</button>
+        <button type="button" data-section="task" aria-pressed="false">Дела</button>
+        <button type="button" data-section="appointment" aria-pressed="false">Записи</button>
+        <button type="button" data-section="payment" aria-pressed="false">Платежи</button>
+      </div>
+      <div id="calendar-content"></div>
+    </section>
+  </main>
+
+  <dialog id="data-dialog" aria-labelledby="data-title">
+    <div class="dialog-body">
+      <h2 id="data-title">Данные</h2>
+      <div id="data-notice" class="notice" hidden>
+        <p role="status"></p>
+        <button type="button" id="reload-before-restore" hidden>Загрузить актуальные данные</button>
+      </div>
+      <input type="file" id="backup-file" accept=".json,application/json" hidden>
+      <div id="backup-options" class="backup-options">
+        <button type="button" id="download-backup">Скачать копию</button>
+        <button type="button" id="choose-backup">Восстановить из файла</button>
+      </div>
+      <div id="restore-confirmation" hidden>
+        <p id="restore-file-name" class="backup-filename"></p>
+        <p id="restore-summary"></p>
+        <p id="restore-warning">Текущие данные этого планировщика будут заменены данными из копии.</p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="cancel-restore">Закрыть</button>
+        <button type="button" class="danger" id="confirm-restore" aria-describedby="restore-summary restore-warning" hidden>Заменить данные</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="entry-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-body">
+      <h2 id="dialog-title" tabindex="-1"></h2>
+      <div id="dialog-notice" class="notice" hidden>
+        <p role="alert"></p>
+        <button type="button" id="reload-data" hidden>Загрузить актуальные данные</button>
+      </div>
+      <form id="entry-form" novalidate hidden>
+        <div class="form-field">
+          <label for="entry-title">Название</label>
+          <input id="entry-title" name="title" required aria-describedby="title-error">
+          <span id="title-error" class="field-error" hidden></span>
+        </div>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="entry-date">Дата</label>
+            <input id="entry-date" name="date" type="date" max="9999-12-31" required aria-describedby="date-error">
+            <span id="date-error" class="field-error" hidden></span>
+          </div>
+          <div class="form-field" data-field="time" hidden>
+            <label for="entry-time">Время <span>(необязательно)</span></label>
+            <input id="entry-time" name="time" type="time" aria-describedby="time-error">
+            <span id="time-error" class="field-error" hidden></span>
+          </div>
+        </div>
+        <div class="form-field" data-field="place" hidden>
+          <label for="entry-place">Место <span>(необязательно)</span></label>
+          <input id="entry-place" name="place">
+        </div>
+        <div class="form-field" data-field="note" hidden>
+          <label for="entry-note">Заметка <span>(необязательно)</span></label>
+          <textarea id="entry-note" name="note" rows="3"></textarea>
+        </div>
+        <div class="form-field" data-field="amount" hidden>
+          <label for="entry-amount">Сумма, ₽ <span>(необязательно)</span></label>
+          <input id="entry-amount" name="amount" inputmode="decimal" aria-describedby="amount-error">
+          <span id="amount-error" class="field-error" hidden></span>
+        </div>
+        <div id="repeat-fields" hidden>
+          <label class="repeat-switch"><input id="payment-repeat" name="repeat" type="checkbox"> Повторять каждый месяц</label>
+          <div id="repeat-schedule" class="form-field" hidden>
+            <label for="repeat-day">Число месяца <span>(необязательно)</span></label>
+            <input id="repeat-day" name="repeatDay" type="number" min="1" max="31" step="1" aria-describedby="repeat-hint repeat-day-error">
+            <span id="repeat-hint" class="field-hint">Оставьте пустым для последнего дня месяца. Отсчёт начинается с выбранной даты.</span>
+            <span id="repeat-day-error" class="field-error" hidden></span>
+            <p id="first-payment" class="field-hint" aria-live="polite" hidden></p>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" data-cancel>Отмена</button>
+          <button type="submit" class="primary" id="save-entry">Сохранить</button>
+        </div>
+      </form>
+      <div id="entry-details" hidden>
+        <dl id="entry-fields"></dl>
+        <div class="dialog-actions">
+          <button type="button" id="ask-delete" class="danger-text">Удалить</button>
+          <button type="button" id="move-task" hidden>Перенести</button>
+          <button type="button" id="stop-repeat" hidden>Остановить повтор</button>
+          <button type="button" data-cancel>Закрыть</button>
+          <button type="button" class="primary" id="edit-entry">Изменить</button>
+        </div>
+      </div>
+      <form id="move-form" hidden>
+        <p class="move-source">Текущий срок <time id="move-source-date"></time></p>
+        <fieldset id="move-options">
+          <legend>Новая дата</legend>
+          <label><input type="radio" name="destination" value="today" checked> Сегодня</label>
+          <label><input type="radio" name="destination" value="tomorrow"> Завтра</label>
+          <label><input type="radio" name="destination" value="custom"> Выбрать дату</label>
+        </fieldset>
+        <div id="move-custom" class="form-field" hidden>
+          <label for="move-date">Дата переноса</label>
+          <input id="move-date" name="date" type="date" max="9999-12-31" required disabled>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-move">Отмена</button>
+          <button type="submit" class="primary" id="submit-move">Перенести</button>
+        </div>
+      </form>
+      <div id="stop-confirmation" hidden>
+        <p id="stop-prompt"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-stop">Отмена</button>
+          <button type="button" class="danger" id="confirm-stop" aria-describedby="stop-prompt">Остановить повтор</button>
+        </div>
+      </div>
+      <div id="delete-confirmation" hidden>
+        <p id="delete-prompt"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-delete">Отмена</button>
+          <button type="button" class="danger" id="delete-entry" aria-describedby="delete-prompt">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
