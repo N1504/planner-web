@@ -7,14 +7,18 @@ const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "num
 const weekdayFormat = new Intl.DateTimeFormat("ru-RU", { weekday: "long" });
 const fullDateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "full" });
 const moneyFormat = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
+const amountFormat = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const backupFormat = "planner-backup";
 const backupVersion = 2;
 const maxAmountCents = 99999999999999;
 const weekdayLabels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const entryTypes = {
-  task: { add: "Добавить дело", edit: "Изменить дело", label: "Дело", fields: ["time", "note"] },
-  appointment: { add: "Добавить запись", edit: "Изменить запись", label: "Запись", fields: ["time", "place", "note"] },
-  payment: { add: "Добавить платёж", edit: "Изменить платёж", label: "Платёж", fields: ["time", "note", "amount"] },
+  task: { add: "Добавить дело", edit: "Изменить дело", label: "Дело" },
+  appointment: { add: "Добавить запись", edit: "Изменить запись", label: "Запись" },
+  payment: { add: "Добавить платёж", edit: "Изменить платёж", label: "Платёж" },
 };
 
 let entries = [];
@@ -549,9 +553,8 @@ function formValues(entry) {
     title: entry?.title ?? "",
     date: entry?.date ?? dateKey(selectedDate),
     time: entry?.time ?? "",
-    place: entry?.place ?? "",
-    note: entry?.note ?? "",
-    amount: entry?.amountCents == null ? "" : (entry.amountCents / 100).toFixed(2).replace(".", ","),
+    note: [entry?.note, entry?.place].filter(Boolean).join("\n"),
+    amount: entry?.amountCents == null ? "" : amountFormat.format(entry.amountCents / 100),
   };
 }
 
@@ -588,9 +591,9 @@ function updateRepeatSchedule() {
 }
 
 function renderEditorType() {
-  const type = entryTypes[dialogState.type];
-  for (const field of form.querySelectorAll("[data-field]")) field.hidden = !type.fields.includes(field.dataset.field);
-  repeatFields.hidden = dialogState.type !== "payment";
+  const isPayment = dialogState.type === "payment";
+  document.querySelector("#amount-field").hidden = !isPayment;
+  repeatFields.hidden = !isPayment;
   updateRepeatSchedule();
 }
 
@@ -639,7 +642,6 @@ function parseAmount(text) {
 function readEntryForm() {
   const data = Object.fromEntries(new FormData(form));
   const title = data.title.trim();
-  const isAppointment = dialogState.type === "appointment";
   const isPayment = dialogState.type === "payment";
   const amount = data.amount.trim();
   const amountCents = isPayment && amount ? parseAmount(amount) : null;
@@ -671,9 +673,9 @@ function readEntryForm() {
     date: data.date,
     time: data.time,
     note: data.note.trim(),
-    ...(isAppointment ? { place: data.place.trim() } : {}),
     ...(isPayment ? { amountCents } : {}),
   };
+  delete entry.place;
   return { entry, monthly, day };
 }
 
@@ -1282,6 +1284,10 @@ dataDialog.addEventListener("cancel", event => {
 });
 retryStorage.addEventListener("click", loadCalendar);
 form.addEventListener("submit", saveEntry);
+formFields.namedItem("amount").addEventListener("change", ({ target }) => {
+  const cents = parseAmount(target.value.trim());
+  if (cents !== null) target.value = amountFormat.format(cents / 100);
+});
 entryType.addEventListener("change", () => {
   dialogState.type = formFields.entryType.value;
   renderEditorType();

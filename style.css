@@ -311,7 +311,7 @@ h3 { font-size: 1.05rem; }
 }
 
 .entry-closed .entry-name {
-  text-decoration: line-through #a1afa5 1px;
+  text-decoration: line-through #60746a .75px;
 }
 
 .entry-meta {

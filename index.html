@@ -105,21 +105,17 @@
             <input id="entry-date" name="date" type="date" max="9999-12-31" required aria-describedby="date-error">
             <span id="date-error" class="field-error" hidden></span>
           </div>
-          <div class="form-field" data-field="time" hidden>
+          <div class="form-field">
             <label for="entry-time">Время <span>(необязательно)</span></label>
             <input id="entry-time" name="time" type="time" aria-describedby="time-error">
             <span id="time-error" class="field-error" hidden></span>
           </div>
         </div>
-        <div class="form-field" data-field="place" hidden>
-          <label for="entry-place">Место <span>(необязательно)</span></label>
-          <input id="entry-place" name="place">
-        </div>
-        <div class="form-field" data-field="note" hidden>
+        <div class="form-field">
           <label for="entry-note">Заметка <span>(необязательно)</span></label>
           <textarea id="entry-note" name="note" rows="3"></textarea>
         </div>
-        <div class="form-field" data-field="amount" hidden>
+        <div id="amount-field" class="form-field" hidden>
           <label for="entry-amount">Сумма, ₽ <span>(необязательно)</span></label>
           <input id="entry-amount" name="amount" inputmode="decimal" aria-describedby="amount-error">
           <span id="amount-error" class="field-error" hidden></span>
