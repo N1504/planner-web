@@ -90,6 +90,13 @@ h3 { font-size: 1.05rem; }
 
 .utility-actions { margin-inline-start: .5rem; }
 
+#add-entry {
+  min-width: 1.875rem;
+  padding: 0 .35rem;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
 .calendar-toolbar {
   position: sticky;
   top: 0;
