@@ -1,6 +1,8 @@
 "use strict";
 
 const dayFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+const shortDayFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" });
+const numericDayFormat = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
 const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" });
 const weekdayFormat = new Intl.DateTimeFormat("ru-RU", { weekday: "long" });
 const fullDateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "full" });
@@ -30,6 +32,7 @@ let view = "week";
 let section = "all";
 
 const content = document.querySelector("#calendar-content");
+const planner = document.querySelector(".planner");
 const period = document.querySelector("#period");
 const previousButton = document.querySelector("#previous");
 const nextButton = document.querySelector("#next");
@@ -255,10 +258,13 @@ function visibleEntries(first, last) {
   return byDate;
 }
 
+function entriesByTime(entries) {
+  return [...entries].sort((first, second) => (first.time || "").localeCompare(second.time || ""));
+}
+
 function entryList(dayEntries) {
   const list = element("ul", "entries");
-  const sorted = [...dayEntries].sort((first, second) => (first.time || "").localeCompare(second.time || ""));
-  for (const entry of sorted) {
+  for (const entry of entriesByTime(dayEntries)) {
     const row = element("li", "entry-row");
     const button = element("button", "entry-button");
     button.type = "button";
@@ -332,11 +338,22 @@ function weekCard(date, today, dayEntries) {
   return card;
 }
 
+function showPeriodLabel(full, compact = full) {
+  period.setAttribute("aria-label", full);
+  period.replaceChildren(element("span", "period-full", full), element("span", "period-compact", compact));
+}
+
 function renderWeek(today, first, last, byDate) {
   const sameMonth = first.getMonth() === last.getMonth();
   const startLabel = sameMonth ? first.getDate() : dayFormat.format(first);
   const startYear = first.getFullYear() === last.getFullYear() ? "" : ` ${first.getFullYear()}`;
-  period.textContent = `${startLabel}${startYear} – ${dayFormat.format(last)} ${last.getFullYear()}`;
+  const compact = sameMonth
+    ? `${first.getDate()}–${shortDayFormat.format(last)}`
+    : `${numericDayFormat.format(first)}–${numericDayFormat.format(last)}`;
+  showPeriodLabel(
+    `${startLabel}${startYear} – ${dayFormat.format(last)} ${last.getFullYear()}`,
+    compact
+  );
 
   const week = element("div", "week");
   const otherDays = element("div", "week-days");
@@ -355,7 +372,8 @@ function renderWeek(today, first, last, byDate) {
 }
 
 function renderMonth(today, first, last, byDate) {
-  period.textContent = capitalize(monthFormat.format(first));
+  const monthLabel = capitalize(monthFormat.format(first));
+  showPeriodLabel(monthLabel, monthLabel.replace(/\sг\.$/, ""));
 
   const grid = element("div", "month-grid");
   for (const label of weekdayLabels) grid.append(element("span", "weekday", label));
@@ -365,16 +383,23 @@ function renderMonth(today, first, last, byDate) {
   for (let date = first; date <= last; date = addDays(date, 1)) {
     const button = dateButton(date, today, "month-day");
     button.dataset.dropDate = dateKey(date);
-    button.textContent = date.getDate();
-    if (byDate.has(dateKey(date))) {
+    button.append(element("span", "month-number", date.getDate()));
+    const dayEntries = byDate.get(dateKey(date));
+    if (dayEntries) {
       button.classList.add("has-entries");
-      button.setAttribute("aria-describedby", "month-entries-label");
+      button.setAttribute("aria-description", `Пунктов в этот день — ${dayEntries.length}`);
+      const previews = element("span", "month-previews");
+      for (const entry of entriesByTime(dayEntries).slice(0, 2)) {
+        const preview = element("span", "month-preview", entry.title);
+        preview.dataset.kind = entry.section;
+        previews.append(preview);
+      }
+      if (dayEntries.length > 2) previews.append(element("span", "month-more", `+${dayEntries.length - 2}`));
+      button.append(previews);
     }
     grid.append(button);
   }
 
-  const entriesLabel = element("span", "visually-hidden", "Есть запланированные пункты");
-  entriesLabel.id = "month-entries-label";
   const details = element("section", "day-details");
   const heading = element("h3", "", capitalize(fullDateFormat.format(selectedDate)));
   heading.id = "selected-day";
@@ -386,7 +411,7 @@ function renderMonth(today, first, last, byDate) {
   details.append(header);
   if (dayEntries) details.append(entryList(dayEntries));
   else details.append(element("p", "empty", "Ничего не запланировано"));
-  content.replaceChildren(grid, entriesLabel, details);
+  content.replaceChildren(grid, details);
 }
 
 function periodBounds(date) {
@@ -401,6 +426,7 @@ function periodBounds(date) {
 function renderCalendar() {
   const today = dateKey(new Date());
   displayedToday = today;
+  planner.dataset.calendarView = view;
   const { first, last } = periodBounds(selectedDate);
   const byDate = visibleEntries(first, last);
   viewButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === view)));
@@ -1110,10 +1136,6 @@ for (const button of sectionButtons) {
 }
 previousButton.addEventListener("click", () => movePeriod(-1));
 nextButton.addEventListener("click", () => movePeriod(1));
-document.querySelector("#today").addEventListener("click", () => {
-  selectedDate = localDate(new Date());
-  renderCalendar();
-});
 
 addButton.addEventListener("click", () => openNewEntry(selectedDate, addButton));
 dataButton.addEventListener("click", openDataMenu);

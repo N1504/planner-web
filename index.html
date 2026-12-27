@@ -28,19 +28,18 @@
     <p id="action-status" class="visually-hidden" role="status"></p>
 
     <section class="calendar" aria-labelledby="period">
-      <div class="calendar-header">
-        <h2 id="period" aria-live="polite"></h2>
-        <div class="navigation" role="group" aria-label="Переход между датами">
+      <div class="calendar-toolbar">
+        <div class="calendar-header">
           <button type="button" id="previous" aria-label="Предыдущая неделя">‹</button>
-          <button type="button" id="today">Сегодня</button>
+          <h2 id="period" aria-live="polite"></h2>
           <button type="button" id="next" aria-label="Следующая неделя">›</button>
         </div>
-      </div>
-      <div class="filters" role="group" aria-label="Разделы">
-        <button type="button" data-section="all" aria-pressed="true">Все</button>
-        <button type="button" data-section="task" aria-pressed="false">Дела</button>
-        <button type="button" data-section="appointment" aria-pressed="false">Записи</button>
-        <button type="button" data-section="payment" aria-pressed="false">Платежи</button>
+        <div class="filters" role="group" aria-label="Разделы">
+          <button type="button" data-section="all" aria-pressed="true">Все</button>
+          <button type="button" data-section="task" aria-pressed="false">Дела</button>
+          <button type="button" data-section="appointment" aria-pressed="false">Записи</button>
+          <button type="button" data-section="payment" aria-pressed="false">Платежи</button>
+        </div>
       </div>
       <div id="calendar-content"></div>
     </section>
