@@ -133,16 +133,16 @@ h3 { font-size: 1.05rem; }
   border-color: #657467;
 }
 
-.month-preview[data-kind="task"], .week .entry-row[data-kind="task"] {
-  --section-tint: #f0f5ed;
+.month-preview[data-kind="task"], .entry-row[data-kind="task"] {
+  --section-text: #365f45;
 }
 
-.month-preview[data-kind="appointment"], .week .entry-row[data-kind="appointment"] {
-  --section-tint: #f0f5fa;
+.month-preview[data-kind="appointment"], .entry-row[data-kind="appointment"] {
+  --section-text: #345b7d;
 }
 
-.month-preview[data-kind="payment"], .week .entry-row[data-kind="payment"] {
-  --section-tint: #f9f2e9;
+.month-preview[data-kind="payment"], .entry-row[data-kind="payment"] {
+  --section-text: #87512d;
 }
 
 .primary:hover { background: #244633; }
@@ -282,13 +282,9 @@ h3 { font-size: 1.05rem; }
   border: 0;
 }
 
-.week .entry-row {
-  border-radius: var(--small-radius);
-  background: var(--section-tint);
+.entry-row:not(.entry-closed) .entry-name, .month-preview:not(.entry-closed) {
+  color: var(--section-text, inherit);
 }
-
-.week .entry-button { background: transparent; }
-.week .entry-button:hover { background: #233b300a; }
 
 .entry-status {
   display: inline-flex;
@@ -387,8 +383,6 @@ h3 { font-size: 1.05rem; }
   display: block;
   padding-inline: .25rem;
   overflow: hidden;
-  border-radius: .25rem;
-  background: var(--section-tint, var(--sage));
   font-size: .75rem;
   line-height: 1.1rem;
   text-overflow: ellipsis;
