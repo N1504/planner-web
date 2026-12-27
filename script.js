@@ -272,6 +272,10 @@ function entriesByTime(entries) {
   return [...entries].sort((first, second) => (first.time || "").localeCompare(second.time || ""));
 }
 
+function isEntryClosed(entry) {
+  return Boolean(entry.section === "task" ? entry.completed : entry.section === "payment" && entry.paid);
+}
+
 function entryList(dayEntries) {
   const list = element("ul", "entries");
   for (const entry of entriesByTime(dayEntries)) {
@@ -302,7 +306,7 @@ function entryList(dayEntries) {
     row.append(button);
     if (entry.id && entry.section !== "appointment") {
       const task = entry.section === "task";
-      const checked = Boolean(task ? entry.completed : entry.paid);
+      const checked = isEntryClosed(entry);
       const label = element("label", "entry-status");
       const checkbox = element("input", "entry-status-input");
       checkbox.type = "checkbox";
@@ -417,6 +421,7 @@ function renderMonth(today, first, last, byDate) {
       for (const entry of entriesByTime(dayEntries).slice(0, 2)) {
         const preview = element("span", "month-preview", entry.title);
         preview.dataset.kind = entry.section;
+        preview.classList.toggle("entry-closed", isEntryClosed(entry));
         previews.append(preview);
       }
       if (dayEntries.length > 2) previews.append(element("span", "month-more", `+${dayEntries.length - 2}`));

@@ -306,12 +306,13 @@ h3 { font-size: 1.05rem; }
   accent-color: var(--deep-green);
 }
 
-.entry-closed .entry-button {
+.entry-closed .entry-button, .month-preview.entry-closed {
   color: #56675e;
 }
 
-.entry-closed .entry-name {
-  text-decoration: line-through #60746a .75px;
+.entry-closed .entry-name, .month-preview.entry-closed {
+  text-decoration: line-through solid #233b30 1px;
+  text-decoration-skip-ink: none;
 }
 
 .entry-meta {
