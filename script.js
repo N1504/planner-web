@@ -291,9 +291,9 @@ function isEntryClosed(entry) {
 function enableEntryDrag(node, entry) {
   if (!entry.id) return;
   dragEntries.set(node, entry);
-  node.draggable = true;
+  node.draggable = !matchMedia("(hover: none) and (pointer: coarse)").matches;
   node.addEventListener("dragstart", event => {
-    if (dialogState?.busy) {
+    if (dialogState?.busy || touchDrag) {
       event.preventDefault();
       return;
     }
@@ -469,12 +469,6 @@ function renderMonth(today, first, last, byDate) {
         preview.dataset.kind = entry.section;
         preview.classList.toggle("entry-closed", isEntryClosed(entry));
         enableEntryDrag(preview, entry);
-        preview.addEventListener("click", event => {
-          event.stopPropagation();
-          selectedDate = new Date(`${entry.date}T00:00:00`);
-          renderCalendar();
-          openDetails(entry, calendarEntryFocus(entry));
-        });
         previews.append(preview);
       }
       const remaining = dayEntries.length - previews.children.length;
@@ -1430,6 +1424,9 @@ content.addEventListener("touchstart", startTouchDrag, { passive: true });
 content.addEventListener("touchmove", updateTouchDrag, { passive: false });
 content.addEventListener("touchend", finishTouchDrag, { passive: false });
 content.addEventListener("touchcancel", clearTouchDrag);
+content.addEventListener("contextmenu", event => {
+  if (touchDrag?.source.contains(event.target)) event.preventDefault();
+});
 moveButton.addEventListener("click", () => showMove(currentEntry()));
 moveForm.addEventListener("submit", moveEntry);
 moveOptions.addEventListener("change", () => {

@@ -596,8 +596,18 @@ h3 { font-size: 1.05rem; }
   #entry-dialog .dialog-body h2 { margin-bottom: .5rem; }
   #entry-form .form-field { gap: .125rem; margin-bottom: .3125rem; }
   #entry-form .form-field label { line-height: 1.25; }
-  #entry-form .form-row { column-gap: .5rem; }
-  #entry-form .form-row .form-field { flex: 1 1 0; }
+  #entry-form .form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    column-gap: .5rem;
+  }
+
+  #entry-date, #entry-time {
+    display: block;
+    max-width: 100%;
+    -webkit-appearance: none;
+    appearance: none;
+  }
   #entry-form .form-field input, #entry-form .form-field textarea {
     min-height: 2.25rem;
     padding: .25rem .45rem;
