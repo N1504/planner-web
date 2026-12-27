@@ -134,15 +134,15 @@ h3 { font-size: 1.05rem; }
 }
 
 .month-preview[data-kind="task"], .entry-row[data-kind="task"] {
-  --section-text: #365f45;
+  --section-text: #3b644a;
 }
 
 .month-preview[data-kind="appointment"], .entry-row[data-kind="appointment"] {
-  --section-text: #345b7d;
+  --section-text: #3c6486;
 }
 
 .month-preview[data-kind="payment"], .entry-row[data-kind="payment"] {
-  --section-text: #87512d;
+  --section-text: #8e5936;
 }
 
 .primary:hover { background: #244633; }
@@ -280,6 +280,11 @@ h3 { font-size: 1.05rem; }
   flex: 1;
   min-width: 0;
   border: 0;
+}
+
+.week .entry-button, .week .entry-row-status {
+  border: 0;
+  background: transparent;
 }
 
 .entry-row:not(.entry-closed) .entry-name, .month-preview:not(.entry-closed) {

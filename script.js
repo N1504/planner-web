@@ -35,7 +35,7 @@ let touchDrag;
 const dragEntries = new WeakMap();
 let statusSaving = false;
 let selectedDate = localDate(new Date());
-let view = "week";
+let view = "month";
 let section = "all";
 
 const content = document.querySelector("#calendar-content");
