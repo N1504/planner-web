@@ -282,11 +282,6 @@ h3 { font-size: 1.05rem; }
   border: 0;
 }
 
-.week .entry-button, .week .entry-row-status {
-  border: 0;
-  background: transparent;
-}
-
 .entry-row:not(.entry-closed) .entry-name, .month-preview:not(.entry-closed) {
   color: var(--section-text, inherit);
 }
