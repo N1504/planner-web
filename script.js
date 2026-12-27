@@ -8,7 +8,7 @@ const weekdayFormat = new Intl.DateTimeFormat("ru-RU", { weekday: "long" });
 const fullDateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "full" });
 const moneyFormat = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
 const backupFormat = "planner-backup";
-const backupVersion = 1;
+const backupVersion = 2;
 const maxAmountCents = 99999999999999;
 const weekdayLabels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const entryTypes = {
@@ -27,6 +27,7 @@ let dataState;
 let displayedToday;
 let draggedTaskId;
 let dropTarget;
+let statusSaving = false;
 let selectedDate = localDate(new Date());
 let view = "week";
 let section = "all";
@@ -48,6 +49,7 @@ const dialogNotice = document.querySelector("#dialog-notice");
 const reloadButton = document.querySelector("#reload-data");
 const form = document.querySelector("#entry-form");
 const formFields = form.elements;
+const entryType = document.querySelector("#entry-type");
 const saveButton = document.querySelector("#save-entry");
 const detailPanel = document.querySelector("#entry-details");
 const deletePanel = document.querySelector("#delete-confirmation");
@@ -194,6 +196,7 @@ async function loadCalendar() {
     renderCalendar();
   } catch {
     storageProblem.querySelector("p").textContent = "Не удалось загрузить данные планировщика.";
+    retryStorage.hidden = false;
     storageProblem.hidden = false;
   } finally {
     retryStorage.disabled = false;
@@ -217,18 +220,21 @@ function dateInMonth(month, day) {
 
 function seriesPayment(series, month) {
   if (!series || month < monthIndex(series.startDate) || month >= (series.stopMonth ?? Infinity)) return null;
-  const date = dateKey(dateInMonth(month, series.day));
-  if (date < series.startDate) return null;
+  const terms = series.changes?.findLast(change => change.fromMonth <= month) ?? series;
+  const date = dateKey(dateInMonth(month, terms.day));
+  if (terms === series && date < series.startDate) return null;
   return {
     id: `${series.id}:${month}`,
     section: "payment",
     seriesId: series.id,
     month,
     date,
-    title: series.title,
-    time: series.time,
-    note: series.note,
-    amountCents: series.amountCents,
+    title: terms.title,
+    time: terms.time,
+    note: terms.note,
+    amountCents: terms.amountCents,
+    day: terms.day,
+    paid: Boolean(series.paidMonths?.includes(month)),
   };
 }
 
@@ -284,12 +290,27 @@ function entryList(dayEntries) {
     }
     button.append(element("span", "entry-name", entry.title));
     const meta = [];
-    if (entry.time) meta.push(entry.time.replace(":", "."));
+    if (entry.time) meta.push(entry.time);
     if (entry.place) meta.push(entry.place);
     if (meta.length) button.append(" ", element("span", "entry-meta", meta.join(" · ")));
     if (entry.note) button.append(" ", element("span", "entry-meta", `(${entry.note})`));
     button.addEventListener("click", () => openDetails(entry, button));
     row.append(button);
+    if (entry.id && entry.section !== "appointment") {
+      const task = entry.section === "task";
+      const checked = Boolean(task ? entry.completed : entry.paid);
+      const label = element("label", "entry-status");
+      const checkbox = element("input", "entry-status-input");
+      checkbox.type = "checkbox";
+      checkbox.checked = checked;
+      const status = task ? "Сделано" : "Оплачено";
+      checkbox.setAttribute("aria-label", `${status} — ${entry.title}`);
+      label.append(checkbox, element("span", "", status));
+      row.classList.add("entry-row-status");
+      row.classList.toggle("entry-closed", checked);
+      row.append(label);
+      checkbox.addEventListener("change", () => changeEntryStatus(entry, checkbox, checked));
+    }
     list.append(row);
   }
   return list;
@@ -465,10 +486,13 @@ function updateDialogControls() {
   saveButton.disabled = confirmDelete.disabled = moveButton.disabled = submitMove.disabled = busy || stale || missing;
   stopRepeat.disabled = confirmStop.disabled = busy || stale || missing;
   repeatCheckbox.disabled = busy;
+  entryType.disabled = busy;
   moveOptions.disabled = busy;
   moveDate.disabled = busy || moveForm.elements.destination.value !== "custom";
   reloadButton.disabled = busy;
-  for (const input of form.querySelectorAll("input, textarea")) input.readOnly = busy;
+  for (const input of form.querySelectorAll("input, textarea")) {
+    input.readOnly = busy || (Boolean(dialogState.seriesId) && input.name === "date");
+  }
   for (const button of dialog.querySelectorAll("[data-cancel], #cancel-delete, #cancel-move, #cancel-stop")) button.disabled = busy;
   editButton.disabled = deleteButton.disabled = busy || missing;
 }
@@ -502,7 +526,7 @@ function showDetails(entry) {
     ["Сумма", entry.amountCents == null ? "" : moneyFormat.format(entry.amountCents / 100)],
   ];
   if (series) {
-    values.push(["Повтор", series.day == null ? "В последний день месяца" : `Каждый месяц, ${series.day}-го числа`]);
+    values.push(["Повтор", entry.day == null ? "В последний день месяца" : `Каждый месяц, ${entry.day}-го числа`]);
     if (series.stopMonth != null) values.push(["Остановлен с", monthFormat.format(dateInMonth(series.stopMonth, 1))]);
   }
   for (const [label, value] of values) {
@@ -510,7 +534,6 @@ function showDetails(entry) {
   }
   moveButton.hidden = entry.section !== "task";
   stopRepeat.hidden = !series || series.stopMonth != null;
-  editButton.hidden = deleteButton.hidden = Boolean(series);
   showDialogPanel("details", entry.title);
   dialogTitle.focus();
 }
@@ -549,29 +572,48 @@ function firstRepeatDate(startDate, day) {
 }
 
 function updateRepeatSchedule() {
-  const active = !repeatFields.hidden && repeatCheckbox.checked;
+  const active = !repeatFields.hidden && (repeatCheckbox.checked || Boolean(dialogState.seriesId));
   document.querySelector("#repeat-schedule").hidden = !active;
   repeatDay.disabled = !active;
   const start = formFields.namedItem("date");
   const preview = document.querySelector("#first-payment");
-  const first = active && start.validity.valid && repeatDay.validity.valid
-    ? firstRepeatDate(start.value, repeatDay.value ? repeatDay.valueAsNumber : null)
-    : null;
+  let first = null;
+  if (active && start.validity.valid && repeatDay.validity.valid) {
+    const day = repeatDay.value ? repeatDay.valueAsNumber : null;
+    first = dialogState.seriesId ? dateInMonth(dialogState.month, day) : firstRepeatDate(start.value, day);
+  }
   preview.hidden = !first;
   if (first) preview.textContent = `Первый платёж — ${fullDateFormat.format(first)}`;
   if (!active) setFieldError("repeatDay", "");
 }
 
-function showEditor(values) {
+function renderEditorType() {
   const type = entryTypes[dialogState.type];
-  dialogState.originalValues = values;
   for (const field of form.querySelectorAll("[data-field]")) field.hidden = !type.fields.includes(field.dataset.field);
-  for (const [name, value] of Object.entries(values)) formFields.namedItem(name).value = value;
-  repeatFields.hidden = Boolean(dialogState.seriesId) || dialogState.type !== "payment";
-  repeatCheckbox.checked = false;
-  repeatDay.value = dialogState.id && !repeatFields.hidden ? Number(values.date.slice(-2)) : "";
+  repeatFields.hidden = dialogState.type !== "payment";
   updateRepeatSchedule();
+}
+
+function showEditor(values) {
+  dialogState.originalValues = values;
+  const seriesEntry = dialogState.seriesId ? currentEntry() : null;
+  const scope = document.querySelector("#series-edit-scope");
+  scope.hidden = !seriesEntry;
+  if (seriesEntry) {
+    const month = monthFormat.format(dateInMonth(dialogState.month, 1));
+    scope.textContent = `Изменения действуют с месяца «${month}» и дальше.`;
+  }
+  document.querySelector("#repeat-switch").hidden = Boolean(seriesEntry);
+  entryType.hidden = Boolean(dialogState.id);
+  formFields.entryType.value = dialogState.type;
+  for (const [name, value] of Object.entries(values)) formFields.namedItem(name).value = value;
+  repeatCheckbox.checked = false;
+  repeatDay.value = seriesEntry ? (seriesEntry.day ?? "")
+    : dialogState.id && dialogState.type === "payment" ? Number(values.date.slice(-2)) : "";
+  dialogState.originalRepeatDay = repeatDay.value;
+  renderEditorType();
   for (const name of ["title", "date", "time", "amount", "repeatDay"]) setFieldError(name, "");
+  const type = entryTypes[dialogState.type];
   showDialogPanel("edit", dialogState.id ? type.edit : type.add);
   formFields.namedItem("title").focus();
 }
@@ -588,8 +630,9 @@ function currentEntry() {
 }
 
 function parseAmount(text) {
-  const cents = Number(text.replace(",", ".")) * 100;
-  if (!/^\d+(?:[.,]\d{1,2})?$/.test(text) || cents > maxAmountCents) return null;
+  if (!/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]+\d{3})+)(?:[.,]\d{1,2})?$/.test(text)) return null;
+  const cents = Number(text.replace(/[ \u00a0\u202f]/g, "").replace(",", ".")) * 100;
+  if (cents > maxAmountCents) return null;
   return Math.round(cents);
 }
 
@@ -602,13 +645,14 @@ function readEntryForm() {
   const amountCents = isPayment && amount ? parseAmount(amount) : null;
   const startValid = formFields.namedItem("date").validity.valid;
   const monthly = !repeatFields.hidden && repeatCheckbox.checked;
-  const day = monthly && repeatDay.value ? repeatDay.valueAsNumber : null;
+  const usesDay = monthly || Boolean(dialogState.seriesId);
+  const day = usesDay && repeatDay.value ? repeatDay.valueAsNumber : null;
   const errors = {
     title: title ? "" : "Введите название.",
     date: startValid ? "" : "Укажите дату с четырёхзначным годом.",
     time: formFields.namedItem("time").validity.valid ? "" : "Укажите время в часах и минутах.",
     amount: isPayment && amount && amountCents === null ? "Введите сумму от 0 до 999 999 999 999,99 ₽ с точностью до копеек." : "",
-    repeatDay: monthly && !repeatDay.validity.valid ? "Укажите целое число от 1 до 31." : "",
+    repeatDay: usesDay && !repeatDay.validity.valid ? "Укажите целое число от 1 до 31." : "",
   };
   if (monthly && startValid && !errors.repeatDay && !firstRepeatDate(data.date, day)) {
     errors.date = "Выберите дату, с которой можно начать повтор.";
@@ -670,12 +714,26 @@ async function saveEntry(event) {
   const values = readEntryForm();
   if (!values) return;
   const { entry, monthly, day } = values;
+  if (dialogState.seriesId) {
+    const { seriesId, month } = dialogState;
+    const { title, amountCents, time, note } = entry;
+    const change = { fromMonth: month, title, amountCents, time, note, day };
+    await persistSeries(
+      saved => saved.map(series => series.id !== seriesId ? series : {
+        ...series,
+        changes: [...(series.changes ?? []).filter(item => item.fromMonth < month), change],
+      }),
+      () => showSavedEntry(seriesPayment(getSeries(seriesId), month))
+    );
+    return;
+  }
   if (monthly) {
     const series = {
       id: entry.id, title: entry.title, amountCents: entry.amountCents, time: entry.time, note: entry.note,
       startDate: entry.date, day,
     };
     const month = calendarMonth(firstRepeatDate(series.startDate, series.day));
+    if (entry.paid) series.paidMonths = [month];
     await persistSnapshot(
       saved => ({
         ...saved,
@@ -695,6 +753,7 @@ async function saveEntry(event) {
 
 function showSavedEntry(entry) {
   selectedDate = new Date(`${entry.date}T00:00:00`);
+  if (!dialogState.id && section !== "all") section = entry.section;
   renderCalendar();
   closeEntryDialog(calendarEntryFocus(entry));
   actionStatus.textContent = "Сохранено.";
@@ -702,6 +761,55 @@ function showSavedEntry(entry) {
 
 function calendarEntryFocus(entry) {
   return content.querySelector(`[data-entry-id="${entry.id}"]`);
+}
+
+async function changeEntryStatus(entry, checkbox, previous) {
+  if (statusSaving) {
+    checkbox.checked = previous;
+    return;
+  }
+  statusSaving = true;
+  checkbox.disabled = true;
+  const checked = checkbox.checked;
+  function change(saved) {
+    if (entry.seriesId) {
+      const series = saved.paymentSeries.map(item => {
+        if (item.id !== entry.seriesId) return item;
+        const months = (item.paidMonths ?? []).filter(month => month !== entry.month);
+        return { ...item, paidMonths: checked ? [...months, entry.month] : months };
+      });
+      return { ...saved, paymentSeries: series };
+    }
+    const name = entry.section === "task" ? "completed" : "paid";
+    return { ...saved, entries: saved.entries.map(item => item.id === entry.id ? { ...item, [name]: checked } : item) };
+  }
+  let message;
+  let conflict = false;
+  try {
+    const snapshot = await readOrWriteSnapshot(change, revision);
+    if (!snapshot) {
+      conflict = true;
+      message = "Данные изменились в другой вкладке. Загрузите актуальные данные и повторите отметку.";
+    } else {
+      useSnapshot(snapshot);
+      const restoreFocus = document.activeElement === checkbox || document.activeElement === document.body;
+      renderCalendar();
+      if (restoreFocus) {
+        calendarEntryFocus(entry)?.closest(".entry-row").querySelector(".entry-status-input")?.focus({ preventScroll: true });
+      }
+      storageProblem.hidden = true;
+      return;
+    }
+  } catch {
+    message = "Не удалось сохранить отметку. Попробуйте ещё раз.";
+  } finally {
+    statusSaving = false;
+    checkbox.disabled = false;
+  }
+  checkbox.checked = previous;
+  storageProblem.querySelector("p").textContent = message;
+  retryStorage.hidden = !conflict;
+  storageProblem.hidden = false;
 }
 
 function showStopRepeat(entry) {
@@ -830,21 +938,28 @@ function cancelTaskMove() {
 }
 
 function showDeleteConfirmation(entry) {
-  document.querySelector("#delete-prompt").textContent = `Удалить «${entry.title}»?`;
+  document.querySelector("#delete-prompt").textContent = entry.seriesId
+    ? `Удалить весь повтор «${entry.title}» за все месяцы?`
+    : `Удалить «${entry.title}»?`;
   showDialogPanel("delete", "Подтверждение удаления");
   cancelDelete.focus();
 }
 
 async function deleteEntry() {
   if (confirmDelete.disabled) return;
-  const id = dialogState.id;
+  const { id, seriesId } = dialogState;
+  const onSuccess = () => {
+    renderCalendar();
+    closeEntryDialog(addButton);
+    actionStatus.textContent = "Удалено.";
+  };
+  if (seriesId) {
+    await persistSeries(saved => saved.filter(item => item.id !== seriesId), onSuccess);
+    return;
+  }
   await persistChange(
     saved => saved.filter(item => item.id !== id),
-    () => {
-      renderCalendar();
-      closeEntryDialog(addButton);
-      actionStatus.textContent = "Удалено.";
-    }
+    onSuccess
   );
 }
 
@@ -882,6 +997,11 @@ async function reloadData() {
           if (input.value === dialogState.originalValues[name]) input.value = value;
         }
         dialogState.originalValues = actual;
+        if (dialogState.seriesId) {
+          const actualDay = String(entry.day ?? "");
+          if (repeatDay.value === dialogState.originalRepeatDay) repeatDay.value = actualDay;
+          dialogState.originalRepeatDay = actualDay;
+        }
       }
       updateRepeatSchedule();
       setDialogNotice("Данные обновлены. Проверьте форму и сохраните её снова.");
@@ -944,12 +1064,22 @@ function isBackupMonth(month) {
   return Number.isInteger(month) && month >= 12 && month <= 120000;
 }
 
+function isRepeatDay(day) {
+  return day === null || (Number.isInteger(day) && day >= 1 && day <= 31);
+}
+
 function isBackupSeries(series) {
   return hasValidBackupFields(series)
     && isBackupDate(series.startDate)
-    && (series.day === null || (Number.isInteger(series.day) && series.day >= 1 && series.day <= 31))
+    && isRepeatDay(series.day)
     && (series.stopMonth == null || isBackupMonth(series.stopMonth))
-    && (series.paidMonths === undefined || (Array.isArray(series.paidMonths) && series.paidMonths.every(isBackupMonth)));
+    && (series.paidMonths === undefined || (Array.isArray(series.paidMonths) && series.paidMonths.every(isBackupMonth)))
+    && (series.changes === undefined || (Array.isArray(series.changes) && series.changes.every((change, index, changes) =>
+      isRecord(change) && hasValidBackupFields({ ...change, id: series.id }) && isRepeatDay(change.day)
+      && isBackupMonth(change.fromMonth) && change.fromMonth < 120000
+      && change.fromMonth >= monthIndex(series.startDate)
+      && (index === 0 || changes[index - 1].fromMonth < change.fromMonth)
+    )));
 }
 
 function backupFields(item) {
@@ -967,7 +1097,7 @@ function parseBackup(text) {
   if (!isRecord(backup) || backup.format !== backupFormat) {
     throw new Error("Этот файл не является резервной копией планировщика.");
   }
-  if (backup.version !== backupVersion) {
+  if (backup.version !== 1 && backup.version !== backupVersion) {
     throw new Error("Эта версия формата резервной копии не поддерживается.");
   }
   if (!Array.isArray(backup.entries) || !backup.entries.every(isBackupEntry)
@@ -985,7 +1115,9 @@ function parseBackup(text) {
     }),
     paymentSeries: backup.paymentSeries.map(series => {
       const { startDate, day, stopMonth, paidMonths } = series;
-      return { ...backupFields(series), startDate, day, stopMonth, paidMonths };
+      const changes = series.changes?.map(({ fromMonth, title, time, note, amountCents, day }) =>
+        ({ fromMonth, title, time, note, amountCents, day }));
+      return { ...backupFields(series), startDate, day, stopMonth, paidMonths, changes };
     }),
   };
 }
@@ -1150,6 +1282,12 @@ dataDialog.addEventListener("cancel", event => {
 });
 retryStorage.addEventListener("click", loadCalendar);
 form.addEventListener("submit", saveEntry);
+entryType.addEventListener("change", () => {
+  dialogState.type = formFields.entryType.value;
+  renderEditorType();
+  setFieldError("amount", "");
+  dialogTitle.textContent = entryTypes[dialogState.type].add;
+});
 form.addEventListener("input", ({ target }) => {
   if (target.hasAttribute("aria-invalid")) setFieldError(target.name, "");
   if (target === repeatCheckbox || target === repeatDay || target.name === "date") updateRepeatSchedule();

@@ -6,11 +6,11 @@
   background: #f5f7ef;
   --paper: #fffef9;
   --sage: #dcebd8;
-  --sage-today: #c9dfc4;
-  --sage-border: #a9c1a4;
+  --day-surface: #f6f9f3;
   --deep-green: #315943;
   --muted: #4e6558;
   --border: #cbd7c8;
+  --small-radius: .375rem;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -19,7 +19,7 @@ body { margin: 0; }
 
 button {
   border: 1px solid var(--border);
-  border-radius: .75rem;
+  border-radius: var(--small-radius);
   min-height: 2.75rem;
   padding: .45rem .85rem;
   font: inherit;
@@ -76,7 +76,7 @@ h3 { font-size: 1.05rem; }
 .planner[data-calendar-view="month"] .page-header { justify-content: flex-end; }
 .planner[data-calendar-view="month"] h1 { display: none; }
 
-.header-actions, .view-switch, .dialog-actions {
+.header-actions, .view-switch, .utility-actions, .dialog-actions {
   display: flex;
   flex-wrap: wrap;
   gap: .375rem;
@@ -87,6 +87,8 @@ h3 { font-size: 1.05rem; }
   padding: .125rem .5rem;
   line-height: 1.2;
 }
+
+.utility-actions { margin-inline-start: .5rem; }
 
 .calendar-toolbar {
   position: sticky;
@@ -111,7 +113,6 @@ h3 { font-size: 1.05rem; }
 .filters button {
   min-height: 1.875rem;
   padding: .125rem .5rem;
-  border-radius: .625rem;
   font-size: .875rem;
   background: var(--paper);
 }
@@ -141,17 +142,17 @@ h3 { font-size: 1.05rem; }
 }
 
 [data-calendar-view="month"] .filters [data-section="task"], .month-preview[data-kind="task"] {
-  --section-tint: #e9f1e5;
+  --section-tint: #f0f5ed;
   --section-accent: #5d725e;
 }
 
 [data-calendar-view="month"] .filters [data-section="appointment"], .month-preview[data-kind="appointment"] {
-  --section-tint: #e9f1f8;
+  --section-tint: #f0f5fa;
   --section-accent: #5f7385;
 }
 
 [data-calendar-view="month"] .filters [data-section="payment"], .month-preview[data-kind="payment"] {
-  --section-tint: #f6ebdf;
+  --section-tint: #f9f2e9;
   --section-accent: #8a6f5b;
 }
 
@@ -163,6 +164,8 @@ h3 { font-size: 1.05rem; }
   border-radius: 1.25rem;
   background: var(--paper);
 }
+
+.planner[data-calendar-view="week"] .calendar { border-radius: var(--small-radius); }
 
 .calendar-header {
   display: grid;
@@ -195,22 +198,23 @@ h3 { font-size: 1.05rem; }
 
 .day {
   min-width: 0;
-  border: 1px solid var(--sage-border);
-  border-radius: .875rem;
-  background: var(--sage);
+  border: 1px solid var(--border);
+  border-radius: var(--small-radius);
+  background: var(--day-surface);
 }
 
 .day-header {
+  --day-heading-line: 1.4rem;
   display: flex;
   gap: .25rem;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   min-width: 0;
 }
 
 .day-add {
   flex: 0 0 2rem;
-  min-height: 1.875rem;
+  min-height: calc(var(--day-heading-line) + .5rem);
   padding: 0;
   font-size: 1.25rem;
   line-height: 1;
@@ -223,14 +227,14 @@ h3 { font-size: 1.05rem; }
   min-width: 0;
   display: flex;
   align-items: baseline;
+  align-content: start;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: .1rem .5rem;
   min-height: 1.875rem;
   border: 0;
-  border-radius: .75rem;
-  padding: .2rem .55rem;
-  line-height: 1.2;
+  padding: .25rem .55rem;
+  line-height: var(--day-heading-line);
   background: transparent;
   text-align: start;
 }
@@ -246,12 +250,9 @@ h3 { font-size: 1.05rem; }
 
 .day-date, .empty { color: var(--muted); }
 
-.day-today {
-  background: var(--sage-today);
-}
+.day-today .day-header { --day-heading-line: 2rem; }
 
 .day-today .day-button {
-  padding: .25rem .55rem;
   font-size: clamp(1.2rem, 2.5vw, 1.65rem);
 }
 
@@ -276,6 +277,42 @@ h3 { font-size: 1.05rem; }
 }
 
 .entry-button:hover { background: #f7faf4; }
+
+.entry-row-status {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--small-radius);
+  background: #fff;
+}
+
+.entry-row-status .entry-button {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+}
+
+.entry-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  padding: .2rem .5rem .2rem .2rem;
+  font-size: .75rem;
+  cursor: pointer;
+}
+
+.entry-status-input {
+  margin: 0;
+  accent-color: var(--deep-green);
+}
+
+.entry-closed .entry-button {
+  color: #56675e;
+}
+
+.entry-closed .entry-name {
+  text-decoration: line-through #a1afa5 1px;
+}
 
 .entry-meta {
   font-size: .8rem;
@@ -306,6 +343,7 @@ h3 { font-size: 1.05rem; }
 
 .month-day {
   position: relative;
+  border-radius: .75rem;
   min-width: 0;
   min-height: 4.25rem;
   display: flex;
@@ -313,7 +351,7 @@ h3 { font-size: 1.05rem; }
   align-items: flex-start;
   gap: .125rem;
   padding: .25rem .375rem;
-  background: #f6f9f3;
+  background: var(--day-surface);
   font-variant-numeric: tabular-nums;
   text-align: start;
 }
@@ -363,11 +401,12 @@ h3 { font-size: 1.05rem; }
 .day-details {
   margin-top: .45rem;
   padding: .225rem .5rem .4rem;
-  border-radius: .875rem;
-  background: #f6f9f3;
+  border-radius: var(--small-radius);
+  background: var(--day-surface);
 }
 
 .day-details .entries { padding: .125rem 0 0; }
+.day-details h3 { padding-block: .25rem; line-height: var(--day-heading-line); }
 
 .notice {
   margin-block: 0 1rem;
@@ -492,19 +531,19 @@ h3 { font-size: 1.05rem; }
   color: var(--muted);
 }
 
-#move-options {
+#move-options, .entry-type {
   display: flex;
   flex-wrap: wrap;
   gap: .25rem .75rem;
   margin: 0 0 .75rem;
   padding: .25rem .65rem;
   border: 1px solid var(--border);
-  border-radius: .75rem;
+  border-radius: var(--small-radius);
 }
 
-#move-options legend { padding-inline: .3rem; }
+#move-options legend, .entry-type legend { padding-inline: .3rem; }
 
-#move-options label {
+#move-options label, .entry-type label {
   display: inline-flex;
   align-items: center;
   min-height: 2.5rem;
@@ -549,12 +588,12 @@ h3 { font-size: 1.05rem; }
   .page-header { margin-bottom: .375rem; }
   .page-header h1 { display: none; }
 
-  .header-actions, .view-switch {
+  .header-actions, .view-switch, .utility-actions {
     flex-wrap: nowrap;
     gap: .25rem;
   }
 
-  .header-actions { width: 100%; }
+  .header-actions { width: 100%; justify-content: space-between; }
 
   .header-actions button {
     min-height: 1.5rem;
@@ -635,7 +674,6 @@ h3 { font-size: 1.05rem; }
 
   .day-details h3 { font-size: .875rem; }
   .day-details .day-header { flex-shrink: 0; }
-  .day-details .day-add { flex-basis: 2rem; min-height: 1.875rem; }
   .day-details .entries {
     min-height: 0;
     overflow-y: auto;

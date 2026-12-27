@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Личный планировщик</title>
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://n1504.github.io/planner-web/">
+  <meta property="og:title" content="Личный планировщик">
+  <meta property="og:description" content="Дела, записи и платежи в одном календаре с обзором недели и месяца.">
+  <meta property="og:image" content="https://n1504.github.io/planner-web/planner-preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <link rel="stylesheet" href="style.css">
   <script src="script.js" defer></script>
 </head>
@@ -16,8 +23,10 @@
           <button type="button" data-view="week" aria-pressed="true">Неделя</button>
           <button type="button" data-view="month" aria-pressed="false">Месяц</button>
         </div>
-        <button type="button" class="primary" id="add-entry" disabled>Добавить</button>
-        <button type="button" id="open-data" disabled>Данные</button>
+        <div class="utility-actions" role="group" aria-label="Действия">
+          <button type="button" id="add-entry" disabled>Добавить</button>
+          <button type="button" id="open-data" disabled>Данные</button>
+        </div>
       </div>
     </header>
 
@@ -48,6 +57,7 @@
   <dialog id="data-dialog" aria-labelledby="data-title">
     <div class="dialog-body">
       <h2 id="data-title">Данные</h2>
+      <p class="field-hint">Записи хранятся только в этом браузере. Чтобы перенести их на телефон, скачайте копию и восстановите её там</p>
       <div id="data-notice" class="notice" hidden>
         <p role="status"></p>
         <button type="button" id="reload-before-restore" hidden>Загрузить актуальные данные</button>
@@ -77,6 +87,13 @@
         <button type="button" id="reload-data" hidden>Загрузить актуальные данные</button>
       </div>
       <form id="entry-form" novalidate hidden>
+        <p id="series-edit-scope" class="field-hint" hidden></p>
+        <fieldset id="entry-type" class="entry-type" hidden>
+          <legend>Вид пункта</legend>
+          <label><input type="radio" name="entryType" value="task"> Дело</label>
+          <label><input type="radio" name="entryType" value="appointment"> Запись</label>
+          <label><input type="radio" name="entryType" value="payment"> Платёж</label>
+        </fieldset>
         <div class="form-field">
           <label for="entry-title">Название</label>
           <input id="entry-title" name="title" required aria-describedby="title-error">
@@ -108,7 +125,7 @@
           <span id="amount-error" class="field-error" hidden></span>
         </div>
         <div id="repeat-fields" hidden>
-          <label class="repeat-switch"><input id="payment-repeat" name="repeat" type="checkbox"> Повторять каждый месяц</label>
+          <label id="repeat-switch" class="repeat-switch"><input id="payment-repeat" name="repeat" type="checkbox"> Повторять каждый месяц</label>
           <div id="repeat-schedule" class="form-field" hidden>
             <label for="repeat-day">Число месяца <span>(необязательно)</span></label>
             <input id="repeat-day" name="repeatDay" type="number" min="1" max="31" step="1" aria-describedby="repeat-hint repeat-day-error">
