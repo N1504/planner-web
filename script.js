@@ -12,7 +12,7 @@ const amountFormat = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 2,
 });
 const backupFormat = "planner-backup";
-const backupVersion = 2;
+const backupVersion = 3;
 const maxAmountCents = 99999999999999;
 const weekdayLabels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const entryTypes = {
@@ -29,14 +29,17 @@ let storageReady = false;
 let dialogState;
 let dataState;
 let displayedToday;
-let draggedTaskId;
+let draggedEntry;
 let dropTarget;
+let touchDrag;
+const dragEntries = new WeakMap();
 let statusSaving = false;
 let selectedDate = localDate(new Date());
 let view = "week";
 let section = "all";
 
 const content = document.querySelector("#calendar-content");
+const monthGridResize = new ResizeObserver(([{ target }]) => fitMonthPreviews(target));
 const planner = document.querySelector(".planner");
 const period = document.querySelector("#period");
 const previousButton = document.querySelector("#previous");
@@ -53,6 +56,7 @@ const dialogNotice = document.querySelector("#dialog-notice");
 const reloadButton = document.querySelector("#reload-data");
 const form = document.querySelector("#entry-form");
 const formFields = form.elements;
+const noteInput = formFields.namedItem("note");
 const entryType = document.querySelector("#entry-type");
 const saveButton = document.querySelector("#save-entry");
 const detailPanel = document.querySelector("#entry-details");
@@ -67,7 +71,6 @@ const submitMove = document.querySelector("#submit-move");
 const cancelMove = document.querySelector("#cancel-move");
 const repeatFields = document.querySelector("#repeat-fields");
 const repeatCheckbox = document.querySelector("#payment-repeat");
-const repeatDay = document.querySelector("#repeat-day");
 const stopRepeat = document.querySelector("#stop-repeat");
 const stopPanel = document.querySelector("#stop-confirmation");
 const confirmStop = document.querySelector("#confirm-stop");
@@ -225,8 +228,11 @@ function dateInMonth(month, day) {
 function seriesPayment(series, month) {
   if (!series || month < monthIndex(series.startDate) || month >= (series.stopMonth ?? Infinity)) return null;
   const terms = series.changes?.findLast(change => change.fromMonth <= month) ?? series;
-  const date = dateKey(dateInMonth(month, terms.day));
-  if (terms === series && date < series.startDate) return null;
+  const scheduled = dateKey(dateInMonth(month, terms.day));
+  if (terms === series && scheduled < series.startDate) return null;
+  const moved = series.moves?.find(move => move.month === month);
+  if (moved?.date === null) return null;
+  const date = moved?.date ?? scheduled;
   return {
     id: `${series.id}:${month}`,
     section: "payment",
@@ -253,6 +259,12 @@ function repeatPayments(firstDate, lastDate) {
       const payment = seriesPayment(series, month);
       if (payment && payment.date >= firstDate && payment.date <= lastDate) payments.push(payment);
     }
+    for (const move of series.moves ?? []) {
+      if ((move.month < start || move.month > end) && move.date >= firstDate && move.date <= lastDate) {
+        const payment = seriesPayment(series, move.month);
+        if (payment) payments.push(payment);
+      }
+    }
   }
   return payments;
 }
@@ -276,26 +288,31 @@ function isEntryClosed(entry) {
   return Boolean(entry.section === "task" ? entry.completed : entry.section === "payment" && entry.paid);
 }
 
+function enableEntryDrag(node, entry) {
+  if (!entry.id) return;
+  dragEntries.set(node, entry);
+  node.draggable = true;
+  node.addEventListener("dragstart", event => {
+    if (dialogState?.busy) {
+      event.preventDefault();
+      return;
+    }
+    draggedEntry = entry;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", entry.id);
+  });
+  node.addEventListener("dragend", clearEntryDrag);
+}
+
 function entryList(dayEntries) {
   const list = element("ul", "entries");
   for (const entry of entriesByTime(dayEntries)) {
     const row = element("li", "entry-row");
+    row.dataset.kind = entry.section;
     const button = element("button", "entry-button");
     button.type = "button";
     button.dataset.entryId = entry.id;
-    if (entry.section === "task" && entry.id) {
-      row.draggable = true;
-      row.addEventListener("dragstart", event => {
-        if (dialogState?.busy) {
-          event.preventDefault();
-          return;
-        }
-        draggedTaskId = entry.id;
-        event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", entry.id);
-      });
-      row.addEventListener("dragend", clearTaskDrag);
-    }
+    enableEntryDrag(row, entry);
     button.append(element("span", "entry-name", entry.title));
     const meta = [];
     if (entry.time) meta.push(entry.time);
@@ -354,8 +371,16 @@ function weekCard(date, today, dayEntries) {
   card.dataset.dropDate = dateKey(date);
   const button = dateButton(date, today, "day-button");
   const weekday = capitalize(weekdayFormat.format(date));
+  const name = element("span", "day-name");
+  if (isToday) {
+    const short = weekdayLabels[(date.getDay() + 6) % 7];
+    name.append(
+      element("span", "today-full", `Сегодня · ${weekday}`),
+      element("span", "today-compact", `Сегодня · ${short}`),
+    );
+  } else name.textContent = weekday;
   button.append(
-    element("span", "day-name", isToday ? `Сегодня · ${weekday}` : weekday),
+    name,
     element("time", "day-date", dayFormat.format(date))
   );
   button.querySelector("time").dateTime = dateKey(date);
@@ -400,6 +425,27 @@ function renderWeek(today, first, last, byDate) {
   content.replaceChildren(week);
 }
 
+function fitMonthPreviews(grid) {
+  const cells = [...grid.querySelectorAll(".month-day.has-entries")];
+  const layouts = cells.map(cell => {
+    const previews = cell.querySelector(".month-previews");
+    const style = getComputedStyle(cell);
+    const gap = parseFloat(getComputedStyle(previews).rowGap);
+    const line = parseFloat(getComputedStyle(previews.firstElementChild).lineHeight);
+    const dateHeight = cell.querySelector(".month-number").getBoundingClientRect().height;
+    const available = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+      - dateHeight - parseFloat(style.rowGap);
+    const visible = Math.max(0, Math.min(previews.children.length, Math.floor((available + gap + 1) / (line + gap))));
+    return { previews, visible, more: cell.querySelector(".month-more") };
+  });
+  for (const { previews, visible, more } of layouts) {
+    for (const [index, preview] of [...previews.children].entries()) preview.hidden = index >= visible;
+    const remaining = Number(more.dataset.total) - visible;
+    more.hidden = remaining === 0;
+    more.textContent = remaining ? `+${remaining}` : "";
+  }
+}
+
 function renderMonth(today, first, last, byDate) {
   const monthLabel = capitalize(monthFormat.format(first));
   showPeriodLabel(monthLabel, monthLabel.replace(/\sг\.$/, ""));
@@ -418,14 +464,24 @@ function renderMonth(today, first, last, byDate) {
       button.classList.add("has-entries");
       button.setAttribute("aria-description", `Пунктов в этот день — ${dayEntries.length}`);
       const previews = element("span", "month-previews");
-      for (const entry of entriesByTime(dayEntries).slice(0, 2)) {
+      for (const entry of entriesByTime(dayEntries).slice(0, 4)) {
         const preview = element("span", "month-preview", entry.title);
         preview.dataset.kind = entry.section;
         preview.classList.toggle("entry-closed", isEntryClosed(entry));
+        enableEntryDrag(preview, entry);
+        preview.addEventListener("click", event => {
+          event.stopPropagation();
+          selectedDate = new Date(`${entry.date}T00:00:00`);
+          renderCalendar();
+          openDetails(entry, calendarEntryFocus(entry));
+        });
         previews.append(preview);
       }
-      if (dayEntries.length > 2) previews.append(element("span", "month-more", `+${dayEntries.length - 2}`));
-      button.append(previews);
+      const remaining = dayEntries.length - previews.children.length;
+      const more = element("span", "month-more", remaining ? `+${remaining}` : "");
+      more.dataset.total = dayEntries.length;
+      more.hidden = remaining === 0;
+      button.append(previews, more);
     }
     grid.append(button);
   }
@@ -442,6 +498,7 @@ function renderMonth(today, first, last, byDate) {
   if (dayEntries) details.append(entryList(dayEntries));
   else details.append(element("p", "empty", "Ничего не запланировано"));
   content.replaceChildren(grid, details);
+  monthGridResize.observe(grid);
 }
 
 function periodBounds(date) {
@@ -454,6 +511,7 @@ function periodBounds(date) {
 }
 
 function renderCalendar() {
+  monthGridResize.disconnect();
   const today = dateKey(new Date());
   displayedToday = today;
   planner.dataset.calendarView = view;
@@ -500,7 +558,7 @@ function updateDialogControls() {
   moveDate.disabled = busy || moveForm.elements.destination.value !== "custom";
   reloadButton.disabled = busy;
   for (const input of form.querySelectorAll("input, textarea")) {
-    input.readOnly = busy || (Boolean(dialogState.seriesId) && input.name === "date");
+    input.readOnly = busy || (Boolean(dialogState.seriesId) && dialogState.type === "payment" && input.name === "date");
   }
   for (const button of dialog.querySelectorAll("[data-cancel], #cancel-delete, #cancel-move, #cancel-stop")) button.disabled = busy;
   editButton.disabled = deleteButton.disabled = busy || missing;
@@ -532,7 +590,7 @@ function showDetails(entry) {
     ["Время", entry.time],
     ["Место", entry.place],
     ["Заметка", entry.note],
-    ["Сумма", entry.amountCents == null ? "" : moneyFormat.format(entry.amountCents / 100)],
+    ["Сумма", entry.section !== "payment" || entry.amountCents == null ? "" : moneyFormat.format(entry.amountCents / 100)],
   ];
   if (series) {
     values.push(["Повтор", entry.day == null ? "В последний день месяца" : `Каждый месяц, ${entry.day}-го числа`]);
@@ -541,7 +599,7 @@ function showDetails(entry) {
   for (const [label, value] of values) {
     if (value) fields.append(element("dt", "", label), element("dd", "", value));
   }
-  moveButton.hidden = entry.section !== "task";
+  moveButton.hidden = false;
   stopRepeat.hidden = !series || series.stopMonth != null;
   showDialogPanel("details", entry.title);
   dialogTitle.focus();
@@ -565,64 +623,45 @@ function formValues(entry) {
 
 function setFieldError(name, message) {
   const input = formFields.namedItem(name);
-  const feedback = document.querySelector(name === "repeatDay" ? "#repeat-day-error" : `#${name}-error`);
+  const feedback = document.querySelector(`#${name}-error`);
   feedback.textContent = message;
   feedback.hidden = !message;
   if (message) input.setAttribute("aria-invalid", "true");
   else input.removeAttribute("aria-invalid");
 }
 
-function firstRepeatDate(startDate, day) {
-  const month = monthIndex(startDate);
-  const date = dateInMonth(month, day);
-  if (dateKey(date) >= startDate) return date;
-  return month < monthIndex("9999-12") ? dateInMonth(month + 1, day) : null;
-}
-
-function updateRepeatSchedule() {
-  const active = !repeatFields.hidden && (repeatCheckbox.checked || Boolean(dialogState.seriesId));
-  document.querySelector("#repeat-schedule").hidden = !active;
-  repeatDay.disabled = !active;
-  const start = formFields.namedItem("date");
-  const preview = document.querySelector("#first-payment");
-  let first = null;
-  if (active && start.validity.valid && repeatDay.validity.valid) {
-    const day = repeatDay.value ? repeatDay.valueAsNumber : null;
-    first = dialogState.seriesId ? dateInMonth(dialogState.month, day) : firstRepeatDate(start.value, day);
-  }
-  preview.hidden = !first;
-  if (first) preview.textContent = `Первый платёж — ${fullDateFormat.format(first)}`;
-  if (!active) setFieldError("repeatDay", "");
+function resizeNote() {
+  noteInput.style.height = "auto";
+  const border = noteInput.offsetHeight - noteInput.clientHeight;
+  noteInput.style.height = `${noteInput.scrollHeight + border}px`;
 }
 
 function renderEditorType() {
   const isPayment = dialogState.type === "payment";
   document.querySelector("#amount-field").hidden = !isPayment;
-  repeatFields.hidden = !isPayment;
-  updateRepeatSchedule();
+  repeatFields.hidden = !isPayment || Boolean(dialogState.seriesId);
+  const scope = document.querySelector("#series-edit-scope");
+  scope.hidden = !dialogState.seriesId;
+  if (dialogState.seriesId) {
+    const month = monthFormat.format(dateInMonth(dialogState.month, 1));
+    scope.textContent = isPayment ? `Изменения действуют с месяца «${month}» и дальше.`
+      : "Категория изменится только у этого платежа. Остальные платежи продолжат повторяться.";
+  }
+  const type = entryTypes[dialogState.type];
+  dialogTitle.textContent = dialogState.id ? type.edit : type.add;
 }
 
 function showEditor(values) {
   dialogState.originalValues = values;
-  const seriesEntry = dialogState.seriesId ? currentEntry() : null;
-  const scope = document.querySelector("#series-edit-scope");
-  scope.hidden = !seriesEntry;
-  if (seriesEntry) {
-    const month = monthFormat.format(dateInMonth(dialogState.month, 1));
-    scope.textContent = `Изменения действуют с месяца «${month}» и дальше.`;
-  }
-  document.querySelector("#repeat-switch").hidden = Boolean(seriesEntry);
-  entryType.hidden = Boolean(dialogState.id);
+  dialogState.originalType = dialogState.type;
+  entryType.hidden = false;
   formFields.entryType.value = dialogState.type;
   for (const [name, value] of Object.entries(values)) formFields.namedItem(name).value = value;
   repeatCheckbox.checked = false;
-  repeatDay.value = seriesEntry ? (seriesEntry.day ?? "")
-    : dialogState.id && dialogState.type === "payment" ? Number(values.date.slice(-2)) : "";
-  dialogState.originalRepeatDay = repeatDay.value;
   renderEditorType();
-  for (const name of ["title", "date", "time", "amount", "repeatDay"]) setFieldError(name, "");
-  const type = entryTypes[dialogState.type];
-  showDialogPanel("edit", dialogState.id ? type.edit : type.add);
+  for (const name of ["title", "date", "time", "amount"]) setFieldError(name, "");
+  showDialogPanel("edit", dialogTitle.textContent);
+  resizeNote();
   formFields.namedItem("title").focus();
 }
 
@@ -652,18 +691,13 @@ function readEntryForm() {
   const amountCents = isPayment && amount ? parseAmount(amount) : null;
   const startValid = formFields.namedItem("date").validity.valid;
   const monthly = !repeatFields.hidden && repeatCheckbox.checked;
-  const usesDay = monthly || Boolean(dialogState.seriesId);
-  const day = usesDay && repeatDay.value ? repeatDay.valueAsNumber : null;
+  const day = dialogState.seriesId ? currentEntry().day : Number(data.date.slice(-2));
   const errors = {
     title: title ? "" : "Введите название.",
     date: startValid ? "" : "Укажите дату с четырёхзначным годом.",
     time: formFields.namedItem("time").validity.valid ? "" : "Укажите время в часах и минутах.",
     amount: isPayment && amount && amountCents === null ? "Введите сумму от 0 до 999 999 999 999,99 ₽ с точностью до копеек." : "",
-    repeatDay: usesDay && !repeatDay.validity.valid ? "Укажите целое число от 1 до 31." : "",
   };
-  if (monthly && startValid && !errors.repeatDay && !firstRepeatDate(data.date, day)) {
-    errors.date = "Выберите дату, с которой можно начать повтор.";
-  }
   for (const [name, message] of Object.entries(errors)) setFieldError(name, message);
   const firstError = Object.keys(errors).find(name => errors[name]);
   if (firstError) {
@@ -723,6 +757,17 @@ async function saveEntry(event) {
   const { entry, monthly, day } = values;
   if (dialogState.seriesId) {
     const { seriesId, month } = dialogState;
+    if (entry.section !== "payment") {
+      const { section, title, date, time, note } = entry;
+      const detached = { id: crypto.randomUUID(), section, title, date, time, note };
+      await persistSnapshot(saved => ({
+        ...saved,
+        entries: [...saved.entries, detached],
+        paymentSeries: saved.paymentSeries.map(series => series.id === seriesId
+          ? withOccurrenceMove(series, month, null) : series),
+      }), () => showSavedEntry(detached));
+      return;
+    }
     const { title, amountCents, time, note } = entry;
     const change = { fromMonth: month, title, amountCents, time, note, day };
     await persistSeries(
@@ -739,7 +784,7 @@ async function saveEntry(event) {
       id: entry.id, title: entry.title, amountCents: entry.amountCents, time: entry.time, note: entry.note,
       startDate: entry.date, day,
     };
-    const month = calendarMonth(firstRepeatDate(series.startDate, series.day));
+    const month = monthIndex(series.startDate);
     if (entry.paid) series.paidMonths = [month];
     await persistSnapshot(
       saved => ({
@@ -760,7 +805,7 @@ async function saveEntry(event) {
 
 function showSavedEntry(entry) {
   selectedDate = new Date(`${entry.date}T00:00:00`);
-  if (!dialogState.id && section !== "all") section = entry.section;
+  if (section !== "all") section = entry.section;
   renderCalendar();
   closeEntryDialog(calendarEntryFocus(entry));
   actionStatus.textContent = "Сохранено.";
@@ -854,42 +899,95 @@ function highlightDropTarget(target) {
   dropTarget?.classList.add("drop-target");
 }
 
-function clearTaskDrag() {
-  draggedTaskId = undefined;
+function clearEntryDrag() {
+  draggedEntry = undefined;
   highlightDropTarget(null);
 }
 
-function taskDropDestination(event) {
-  if (!draggedTaskId || dialogState?.busy) return null;
-  const target = event.target.closest("[data-drop-date]");
-  const entry = entries.find(item => item.id === draggedTaskId);
-  return entry && target && entry.date !== target.dataset.dropDate ? target : null;
+function entryDropDestination(element) {
+  if (!draggedEntry || dialogState?.busy) return null;
+  const target = element?.closest("[data-drop-date]");
+  return target && draggedEntry.date !== target.dataset.dropDate ? target : null;
 }
 
-function dragTaskOver(event) {
-  const target = taskDropDestination(event);
+function dragEntryOver(event) {
+  const target = entryDropDestination(event.target);
   highlightDropTarget(target);
   if (!target) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
 }
 
-async function dropTask(event) {
-  const target = taskDropDestination(event);
-  const id = draggedTaskId;
-  clearTaskDrag();
+function dropEntry(event) {
+  const target = entryDropDestination(event.target);
+  const entry = draggedEntry;
+  clearEntryDrag();
   if (!target) return;
   event.preventDefault();
-  const entry = entries.find(item => item.id === id);
-  if (!entry) return;
-  const date = target.dataset.dropDate;
-  dialogState = { id, type: entry.section, opener: calendarEntryFocus(entry) };
+  moveDroppedEntry(entry, target.dataset.dropDate);
+}
+
+async function moveDroppedEntry(entry, date) {
+  const { id, section: type, seriesId, month } = entry;
+  dialogState = { id, type, seriesId, month, opener: calendarEntryFocus(entry) };
   showMove(entry, date);
-  await transferTask(entry, date);
+  await transferEntry(entry, date);
   if (dialogState && !dialog.open) {
     dialog.showModal();
     (dialogState.stale ? reloadButton : submitMove).focus();
   }
+}
+
+function clearTouchDrag() {
+  if (!touchDrag) return;
+  clearTimeout(touchDrag.timer);
+  touchDrag.source.classList.remove("drag-source");
+  touchDrag = undefined;
+  clearEntryDrag();
+}
+
+function startTouchDrag(event) {
+  clearTouchDrag();
+  if (event.touches.length !== 1 || dialogState?.busy || event.target.closest(".entry-status")) return;
+  const source = event.target.closest(".entry-row[draggable], .month-preview[draggable]");
+  const entry = dragEntries.get(source);
+  if (!entry) return;
+  const { identifier, clientX, clientY } = event.touches[0];
+  const drag = { source, identifier, clientX, clientY, active: false };
+  drag.timer = setTimeout(() => {
+    if (touchDrag !== drag || !source.isConnected) return;
+    drag.active = true;
+    draggedEntry = entry;
+    source.classList.add("drag-source");
+  }, 350);
+  touchDrag = drag;
+}
+
+function updateTouchDrag(event) {
+  if (!touchDrag) return;
+  const point = [...event.touches].find(touch => touch.identifier === touchDrag.identifier);
+  if (!point || event.touches.length !== 1) {
+    clearTouchDrag();
+    return;
+  }
+  if (!touchDrag.active) {
+    if (Math.hypot(point.clientX - touchDrag.clientX, point.clientY - touchDrag.clientY) > 8) clearTouchDrag();
+    return;
+  }
+  event.preventDefault();
+  highlightDropTarget(entryDropDestination(document.elementFromPoint(point.clientX, point.clientY)));
+}
+
+function finishTouchDrag(event) {
+  if (!touchDrag) return;
+  const point = [...event.changedTouches].find(touch => touch.identifier === touchDrag.identifier);
+  const entry = draggedEntry;
+  const target = touchDrag.active && point
+    ? entryDropDestination(document.elementFromPoint(point.clientX, point.clientY))
+    : null;
+  if (touchDrag.active) event.preventDefault();
+  clearTouchDrag();
+  if (target) moveDroppedEntry(entry, target.dataset.dropDate);
 }
 
 function showMoveSource(entry) {
@@ -909,29 +1007,37 @@ function showMove(entry, droppedDate) {
   if (!droppedDate) moveOptions.querySelector(":checked").focus();
 }
 
-async function moveTask(event) {
+async function moveEntry(event) {
   event.preventDefault();
   const entry = currentEntry();
-  if (submitMove.disabled || entry?.section !== "task") return;
+  if (submitMove.disabled || !entry) return;
   const destination = moveForm.elements.destination.value;
   const date = destination === "custom" ? moveDate.value : dateKey(addDays(new Date(), destination === "tomorrow" ? 1 : 0));
   if (date === entry.date) {
     setDialogNotice("Выберите другую дату переноса.");
     return;
   }
-  await transferTask(entry, date);
+  await transferEntry(entry, date);
 }
 
-async function transferTask(entry, date) {
-  await persistChange(
-    saved => saved.map(item => item.id === entry.id ? { ...item, date } : item),
-    () => {
-      selectedDate = new Date(`${date}T00:00:00`);
-      renderCalendar();
-      closeEntryDialog(calendarEntryFocus(entry));
-      actionStatus.textContent = "Дело перенесено.";
-    }
-  );
+function withOccurrenceMove(series, month, date) {
+  const moves = (series.moves ?? []).filter(move => move.month !== month);
+  return { ...series, moves: [...moves, { month, date }] };
+}
+
+async function transferEntry(entry, date) {
+  const onSuccess = () => {
+    selectedDate = new Date(`${date}T00:00:00`);
+    renderCalendar();
+    closeEntryDialog(calendarEntryFocus(entry));
+    actionStatus.textContent = "Пункт перенесён.";
+  };
+  if (entry.seriesId) {
+    await persistSeries(saved => saved.map(series => series.id === entry.seriesId
+      ? withOccurrenceMove(series, entry.month, date) : series), onSuccess);
+  } else {
+    await persistChange(saved => saved.map(item => item.id === entry.id ? { ...item, date } : item), onSuccess);
+  }
 }
 
 function cancelTaskMove() {
@@ -1004,13 +1110,12 @@ async function reloadData() {
           if (input.value === dialogState.originalValues[name]) input.value = value;
         }
         dialogState.originalValues = actual;
-        if (dialogState.seriesId) {
-          const actualDay = String(entry.day ?? "");
-          if (repeatDay.value === dialogState.originalRepeatDay) repeatDay.value = actualDay;
-          dialogState.originalRepeatDay = actualDay;
-        }
+        if (dialogState.type === dialogState.originalType) dialogState.type = entry.section;
+        dialogState.originalType = entry.section;
+        formFields.entryType.value = dialogState.type;
+        renderEditorType();
       }
-      updateRepeatSchedule();
+      resizeNote();
       setDialogNotice("Данные обновлены. Проверьте форму и сохраните её снова.");
     }
   } catch {
@@ -1081,6 +1186,10 @@ function isBackupSeries(series) {
     && isRepeatDay(series.day)
     && (series.stopMonth == null || isBackupMonth(series.stopMonth))
     && (series.paidMonths === undefined || (Array.isArray(series.paidMonths) && series.paidMonths.every(isBackupMonth)))
+    && (series.moves === undefined || (Array.isArray(series.moves) && series.moves.every(move =>
+      isRecord(move) && isBackupMonth(move.month) && move.month < 120000
+      && move.month >= monthIndex(series.startDate) && (move.date === null || isBackupDate(move.date))
+    ) && new Set(series.moves.map(move => move.month)).size === series.moves.length))
     && (series.changes === undefined || (Array.isArray(series.changes) && series.changes.every((change, index, changes) =>
       isRecord(change) && hasValidBackupFields({ ...change, id: series.id }) && isRepeatDay(change.day)
       && isBackupMonth(change.fromMonth) && change.fromMonth < 120000
@@ -1104,7 +1213,7 @@ function parseBackup(text) {
   if (!isRecord(backup) || backup.format !== backupFormat) {
     throw new Error("Этот файл не является резервной копией планировщика.");
   }
-  if (backup.version !== 1 && backup.version !== backupVersion) {
+  if (![1, 2, backupVersion].includes(backup.version)) {
     throw new Error("Эта версия формата резервной копии не поддерживается.");
   }
   if (!Array.isArray(backup.entries) || !backup.entries.every(isBackupEntry)
@@ -1121,10 +1230,10 @@ function parseBackup(text) {
       return { ...backupFields(entry), section, date, place, completed, paid };
     }),
     paymentSeries: backup.paymentSeries.map(series => {
-      const { startDate, day, stopMonth, paidMonths } = series;
+      const { startDate, day, stopMonth, paidMonths, moves } = series;
       const changes = series.changes?.map(({ fromMonth, title, time, note, amountCents, day }) =>
         ({ fromMonth, title, time, note, amountCents, day }));
-      return { ...backupFields(series), startDate, day, stopMonth, paidMonths, changes };
+      return { ...backupFields(series), startDate, day, stopMonth, paidMonths, changes, moves };
     }),
   };
 }
@@ -1296,12 +1405,12 @@ formFields.namedItem("amount").addEventListener("change", ({ target }) => {
 entryType.addEventListener("change", () => {
   dialogState.type = formFields.entryType.value;
   renderEditorType();
+  updateDialogControls();
   setFieldError("amount", "");
-  dialogTitle.textContent = entryTypes[dialogState.type].add;
 });
 form.addEventListener("input", ({ target }) => {
   if (target.hasAttribute("aria-invalid")) setFieldError(target.name, "");
-  if (target === repeatCheckbox || target === repeatDay || target.name === "date") updateRepeatSchedule();
+  if (target === noteInput) resizeNote();
 });
 reloadButton.addEventListener("click", reloadData);
 stopRepeat.addEventListener("click", () => showStopRepeat(currentEntry()));
@@ -1312,13 +1421,17 @@ cancelStop.addEventListener("click", () => {
   if (entry) showDetails(entry);
   else closeEntryDialog();
 });
-content.addEventListener("dragover", dragTaskOver);
+content.addEventListener("dragover", dragEntryOver);
 content.addEventListener("dragleave", ({ relatedTarget }) => {
   if (!dropTarget?.contains(relatedTarget)) highlightDropTarget(null);
 });
-content.addEventListener("drop", dropTask);
+content.addEventListener("drop", dropEntry);
+content.addEventListener("touchstart", startTouchDrag, { passive: true });
+content.addEventListener("touchmove", updateTouchDrag, { passive: false });
+content.addEventListener("touchend", finishTouchDrag, { passive: false });
+content.addEventListener("touchcancel", clearTouchDrag);
 moveButton.addEventListener("click", () => showMove(currentEntry()));
-moveForm.addEventListener("submit", moveTask);
+moveForm.addEventListener("submit", moveEntry);
 moveOptions.addEventListener("change", () => {
   const custom = moveForm.elements.destination.value === "custom";
   document.querySelector("#move-custom").hidden = !custom;

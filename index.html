@@ -113,7 +113,7 @@
         </div>
         <div class="form-field">
           <label for="entry-note">Заметка <span>(необязательно)</span></label>
-          <textarea id="entry-note" name="note" rows="3"></textarea>
+          <textarea id="entry-note" name="note" rows="1"></textarea>
         </div>
         <div id="amount-field" class="form-field" hidden>
           <label for="entry-amount">Сумма, ₽ <span>(необязательно)</span></label>
@@ -122,13 +122,6 @@
         </div>
         <div id="repeat-fields" hidden>
           <label id="repeat-switch" class="repeat-switch"><input id="payment-repeat" name="repeat" type="checkbox"> Повторять каждый месяц</label>
-          <div id="repeat-schedule" class="form-field" hidden>
-            <label for="repeat-day">Число месяца <span>(необязательно)</span></label>
-            <input id="repeat-day" name="repeatDay" type="number" min="1" max="31" step="1" aria-describedby="repeat-hint repeat-day-error">
-            <span id="repeat-hint" class="field-hint">Оставьте пустым для последнего дня месяца. Отсчёт начинается с выбранной даты.</span>
-            <span id="repeat-day-error" class="field-error" hidden></span>
-            <p id="first-payment" class="field-hint" aria-live="polite" hidden></p>
-          </div>
         </div>
         <div class="dialog-actions">
           <button type="button" data-cancel>Отмена</button>
