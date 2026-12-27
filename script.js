@@ -13,6 +13,11 @@ const amountFormat = new Intl.NumberFormat("ru-RU", {
 });
 const backupFormat = "planner-backup";
 const backupVersion = 3;
+const driveClientId = "78089335740-prkju5b5ltcelm5rgegr2260thhclek2.apps.googleusercontent.com";
+const driveScope = "https://www.googleapis.com/auth/drive.appdata";
+const driveApi = "https://www.googleapis.com";
+const cloudPreferenceKey = `planner:${location.pathname}:cloud-backup`;
+const cloudBackup = { settings: readCloudSettings(), busy: false, access: null, library: null, status: "" };
 const maxAmountCents = 99999999999999;
 const weekdayLabels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const entryTypes = {
@@ -88,6 +93,12 @@ const restorePanel = document.querySelector("#restore-confirmation");
 const restoreButton = document.querySelector("#confirm-restore");
 const cancelRestore = document.querySelector("#cancel-restore");
 const reloadBeforeRestore = document.querySelector("#reload-before-restore");
+const saveCloudButton = document.querySelector("#save-cloud-backup");
+const restoreCloudButton = document.querySelector("#restore-cloud-backup");
+const cloudAutoCheck = document.querySelector("#cloud-auto-backup");
+const cloudBackupStatus = document.querySelector("#cloud-backup-status");
+const cloudVersionChoice = document.querySelector("#cloud-version-choice");
+const cloudVersionSelect = document.querySelector("#cloud-backup-version");
 
 function calendarDate(year, month, day) {
   const date = new Date(2000, 0, 1);
@@ -1238,12 +1249,257 @@ function setDataNotice(message, reload = false) {
   reloadBeforeRestore.hidden = !reload;
 }
 
+function serializeBackup(saved) {
+  return JSON.stringify({
+    format: backupFormat,
+    version: backupVersion,
+    entries: saved.entries,
+    paymentSeries: saved.paymentSeries ?? [],
+  }, null, 2);
+}
+
+function readCloudSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(cloudPreferenceKey)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberCloudSettings(changes) {
+  Object.assign(cloudBackup.settings, changes);
+  try {
+    localStorage.setItem(cloudPreferenceKey, JSON.stringify(cloudBackup.settings));
+  } catch {
+    // The current tab can still use the selected settings.
+  }
+}
+
+function showCloudStatus() {
+  const lastSaved = cloudBackup.settings.savedAt;
+  const stamp = lastSaved ? `Последняя отправка из этого браузера: ${new Date(lastSaved).toLocaleString("ru-RU")}.` : "";
+  cloudBackupStatus.textContent = cloudBackup.status || stamp;
+  cloudBackupStatus.hidden = !cloudBackupStatus.textContent;
+}
+
+function loadDriveIdentity() {
+  if (!cloudBackup.library) {
+    cloudBackup.library = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      const failed = () => {
+        script.remove();
+        reject(new Error("Не удалось загрузить вход в Google. Проверьте интернет."));
+      };
+      script.addEventListener("load", () => {
+        if (globalThis.google?.accounts?.oauth2) resolve();
+        else failed();
+      }, { once: true });
+      script.addEventListener("error", failed, { once: true });
+      document.head.append(script);
+    }).catch(error => {
+      cloudBackup.library = null;
+      throw error;
+    });
+  }
+  return cloudBackup.library;
+}
+
+function activeDriveAccess() {
+  return cloudBackup.access?.expiresAt > Date.now() + 10000 ? cloudBackup.access.token : null;
+}
+
+async function driveAccessFromClick() {
+  const existing = activeDriveAccess();
+  if (existing) return existing;
+  if (!globalThis.google?.accounts?.oauth2) {
+    if (location.protocol === "file:") {
+      throw new Error("Для доступа к Google Диску откройте планировщик на GitHub Pages.");
+    }
+    await loadDriveIdentity();
+    if (navigator.userActivation?.isActive === false) {
+      throw new Error("Вход в Google готов. Нажмите ту же кнопку ещё раз.");
+    }
+  }
+  const oauth = globalThis.google.accounts.oauth2;
+  return new Promise((resolve, reject) => {
+    const requestFailed = () => reject(new Error("Вход в Google не завершён. Повторите действие и проверьте, что окно Google открылось."));
+    const client = oauth.initTokenClient({
+      client_id: driveClientId,
+      scope: driveScope,
+      include_granted_scopes: false,
+      callback(response) {
+        if (response.error || !response.access_token) {
+          requestFailed();
+          return;
+        }
+        if (!oauth.hasGrantedAllScopes(response, driveScope)) {
+          reject(new Error("Google не предоставил доступ к папке копий."));
+          return;
+        }
+        cloudBackup.access = {
+          token: response.access_token,
+          expiresAt: Date.now() + Number(response.expires_in) * 1000,
+        };
+        resolve(cloudBackup.access.token);
+      },
+      error_callback: requestFailed,
+    });
+    client.requestAccessToken();
+  });
+}
+
+async function driveRequest(path, token, options = {}) {
+  const response = await fetch(driveApi + path, {
+    ...options,
+    cache: "no-store",
+    headers: { ...options.headers, Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) {
+    cloudBackup.access = null;
+    throw new Error("Вход в Google истёк. Нажмите кнопку ещё раз, чтобы войти.");
+  }
+  if (!response.ok) {
+    if (response.status === 403) throw new Error("Google Диск не дал доступ к папке копий. Проверьте разрешение в настройках Google.");
+    throw new Error("Google Диск не выполнил запрос. Попробуйте ещё раз.");
+  }
+  return response;
+}
+
+async function uploadDriveBackup(saved, token) {
+  const now = new Date().toISOString();
+  const metadata = {
+    name: `planner-backup-${now.replaceAll(":", "-")}.json`,
+    parents: ["appDataFolder"],
+    appProperties: { plannerBackup: "1" },
+  };
+  const boundary = `planner-${crypto.randomUUID()}`;
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+    `--${boundary}\r\nContent-Type: application/json\r\n\r\n${serializeBackup(saved)}\r\n--${boundary}--\r\n`,
+  ]);
+  if (body.size > 5 * 1024 * 1024) throw new Error("Эта копия слишком велика для отправки на Диск. Её можно скачать файлом.");
+  await driveRequest("/upload/drive/v3/files?uploadType=multipart&fields=id", token, {
+    method: "POST",
+    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  rememberCloudSettings({ savedAt: now, revision: saved.revision, day: dateKey(new Date()) });
+  cloudBackup.status = "";
+  showCloudStatus();
+}
+
+async function listDriveBackups(token) {
+  const query = new URLSearchParams({
+    spaces: "appDataFolder",
+    q: "appProperties has { key='plannerBackup' and value='1' }",
+    orderBy: "createdTime desc",
+    pageSize: "20",
+    fields: "nextPageToken,files(id,createdTime)",
+  });
+  let page;
+  do {
+    const response = await driveRequest(`/drive/v3/files?${query}`, token);
+    page = await response.json();
+    if (page.files?.length) return page.files;
+    if (page.nextPageToken) query.set("pageToken", page.nextPageToken);
+  } while (page.nextPageToken);
+  return [];
+}
+
+function prepareBackupConfirmation(text, label) {
+  dataState.backup = parseBackup(text);
+  dataState.stale = false;
+  document.querySelector("#restore-file-name").textContent = label;
+  document.querySelector("#restore-summary").textContent =
+    `Разовые пункты — ${dataState.backup.entries.length}. Серии платежей — ${dataState.backup.paymentSeries.length}.`;
+}
+
+async function prepareCloudVersion(file, token) {
+  const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`, token);
+  prepareBackupConfirmation(await response.text(), `Копия с Google Диска от ${new Date(file.createdTime).toLocaleString("ru-RU")}`);
+}
+
+async function runCloudMenu(operation, trigger) {
+  if (!dataDialog.open || dataState.busy || cloudBackup.busy) return;
+  dataState.busy = cloudBackup.busy = true;
+  dataState.expectedRevision = revision;
+  updateDataMenu();
+  setDataNotice("");
+  try {
+    const token = await driveAccessFromClick();
+    await operation(token);
+  } catch (error) {
+    if (dataState.cloudVersions) dataState.backup = null;
+    setDataNotice(error instanceof TypeError ? "Не удалось связаться с Google Диском. Проверьте интернет." : error.message);
+  } finally {
+    dataState.busy = cloudBackup.busy = false;
+    updateDataMenu();
+    (dataState.backup ? cancelRestore : trigger).focus();
+  }
+}
+
+function saveCloudBackup() {
+  return runCloudMenu(async token => {
+    await uploadDriveBackup(await readOrWriteSnapshot(), token);
+    setDataNotice("Резервная копия сохранена на Google Диске.");
+  }, saveCloudButton);
+}
+
+function restoreCloudBackup() {
+  return runCloudMenu(async token => {
+    const versions = await listDriveBackups(token);
+    if (!versions.length) {
+      setDataNotice("На Google Диске пока нет копий для этого планировщика.");
+      return;
+    }
+    dataState.cloudVersions = versions;
+    cloudVersionSelect.replaceChildren(...versions.map((file, index) =>
+      new Option(new Date(file.createdTime).toLocaleString("ru-RU"), String(index))
+    ));
+    await prepareCloudVersion(versions[0], token);
+  }, restoreCloudButton);
+}
+
+function chooseCloudVersion() {
+  const file = dataState.cloudVersions?.[Number(cloudVersionSelect.value)];
+  if (file) return runCloudMenu(token => prepareCloudVersion(file, token), restoreCloudButton);
+}
+
+async function maybeSaveCloudBackup() {
+  const day = dateKey(new Date());
+  const token = activeDriveAccess();
+  if (!token || !storageReady || !navigator.onLine || document.hidden || cloudBackup.busy
+    || (dataDialog.open && (dataState.busy || dataState.backup))
+    || !cloudBackup.settings.enabled || cloudBackup.settings.day === day) return;
+  cloudBackup.busy = true;
+  if (dataDialog.open) updateDataMenu();
+  try {
+    const saved = await readOrWriteSnapshot();
+    if (saved.revision && saved.revision !== cloudBackup.settings.revision) {
+      await uploadDriveBackup(saved, token);
+    }
+  } catch {
+    cloudBackup.status = "Автокопия не сохранена. Проверьте вход в Google и попробуйте сохранить вручную.";
+    showCloudStatus();
+  } finally {
+    cloudBackup.busy = false;
+    if (dataDialog.open) updateDataMenu();
+  }
+}
+
 function updateDataMenu() {
   const { busy, backup, stale } = dataState;
   backupOptions.hidden = Boolean(backup);
   restorePanel.hidden = restoreButton.hidden = !backup;
   restoreButton.disabled = busy || stale || !backup;
   downloadBackupButton.disabled = chooseBackupButton.disabled = cancelRestore.disabled = reloadBeforeRestore.disabled = busy;
+  saveCloudButton.disabled = restoreCloudButton.disabled = cloudVersionSelect.disabled = busy || cloudBackup.busy;
+  cloudAutoCheck.checked = Boolean(cloudBackup.settings.enabled);
+  cloudAutoCheck.disabled = busy;
+  cloudVersionChoice.hidden = !backup || !(dataState.cloudVersions?.length > 1);
+  showCloudStatus();
   cancelRestore.textContent = backup ? "Отмена" : "Закрыть";
 }
 
@@ -1263,13 +1519,7 @@ async function downloadBackup() {
   setDataNotice("");
   try {
     const saved = await readOrWriteSnapshot();
-    const backup = {
-      format: backupFormat,
-      version: backupVersion,
-      entries: saved.entries,
-      paymentSeries: saved.paymentSeries ?? [],
-    };
-    const file = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const file = new Blob([serializeBackup(saved)], { type: "application/json" });
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
     link.href = url;
@@ -1295,16 +1545,14 @@ async function prepareRestore() {
   const file = backupFile.files[0];
   if (!file || dataState.busy) return;
   backupFile.value = "";
+  dataState.cloudVersions = null;
   dataState.busy = true;
   dataState.expectedRevision = revision;
   updateDataMenu();
   setDataNotice("");
   try {
     const text = await file.text().catch(() => { throw new Error("Не удалось открыть выбранный файл."); });
-    dataState.backup = parseBackup(text);
-    document.querySelector("#restore-file-name").textContent = file.name;
-    document.querySelector("#restore-summary").textContent =
-      `Разовые пункты — ${dataState.backup.entries.length}. Серии платежей — ${dataState.backup.paymentSeries.length}.`;
+    prepareBackupConfirmation(text, file.name);
   } catch (error) {
     setDataNotice(error.message);
   } finally {
@@ -1337,6 +1585,7 @@ async function restoreBackup() {
   }
   if (restored) {
     useSnapshot(restored);
+    if (dataState.cloudVersions) rememberCloudSettings({ revision: restored.revision });
     renderCalendar();
     actionStatus.textContent = "Данные восстановлены.";
     dataDialog.close();
@@ -1383,6 +1632,14 @@ addButton.addEventListener("click", () => openNewEntry(selectedDate, addButton))
 dataButton.addEventListener("click", openDataMenu);
 downloadBackupButton.addEventListener("click", downloadBackup);
 chooseBackupButton.addEventListener("click", () => backupFile.click());
+saveCloudButton.addEventListener("click", saveCloudBackup);
+restoreCloudButton.addEventListener("click", restoreCloudBackup);
+cloudVersionSelect.addEventListener("change", chooseCloudVersion);
+cloudAutoCheck.addEventListener("change", () => {
+  rememberCloudSettings({ enabled: cloudAutoCheck.checked });
+  maybeSaveCloudBackup();
+});
+setInterval(maybeSaveCloudBackup, 60000);
 backupFile.addEventListener("change", prepareRestore);
 restoreButton.addEventListener("click", restoreBackup);
 reloadBeforeRestore.addEventListener("click", refreshBeforeRestore);

@@ -11,8 +11,8 @@
   <meta property="og:image" content="https://n1504.github.io/planner-web/planner-preview.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <link rel="stylesheet" href="style.css?v=2.1.6">
-  <script src="script.js?v=2.1.6" defer></script>
+  <link rel="stylesheet" href="style.css?v=2.2.0">
+  <script src="script.js?v=2.2.0" defer></script>
 </head>
 <body>
   <main class="planner" data-calendar-view="month">
@@ -57,17 +57,33 @@
   <dialog id="data-dialog" aria-labelledby="data-title">
     <div class="dialog-body">
       <h2 id="data-title">Данные</h2>
-      <p class="field-hint">Записи хранятся только в этом браузере. Чтобы перенести их на телефон, скачайте копию и восстановите её там</p>
+      <p class="field-hint">Рабочие записи хранятся в этом браузере. На другом устройстве можно восстановить копию из файла или с Google Диска.</p>
       <div id="data-notice" class="notice" hidden>
         <p role="status"></p>
         <button type="button" id="reload-before-restore" hidden>Загрузить актуальные данные</button>
       </div>
       <input type="file" id="backup-file" accept=".json,application/json" hidden>
-      <div id="backup-options" class="backup-options">
-        <button type="button" id="download-backup">Скачать копию</button>
-        <button type="button" id="choose-backup">Восстановить из файла</button>
+      <div id="backup-options">
+        <div class="backup-options">
+          <button type="button" id="download-backup">Скачать копию</button>
+          <button type="button" id="choose-backup">Восстановить из файла</button>
+        </div>
+        <section class="cloud-backup" aria-labelledby="cloud-backup-title">
+          <h3 id="cloud-backup-title">Google Диск</h3>
+          <div class="backup-options">
+            <button type="button" id="save-cloud-backup">Сохранить на Диск</button>
+            <button type="button" id="restore-cloud-backup">Восстановить с Диска</button>
+          </div>
+          <label class="cloud-auto"><input type="checkbox" id="cloud-auto-backup"> Копия раз в день после изменений</label>
+          <p class="field-hint">Автокопия создаётся, пока сайт открыт, есть интернет и действует вход в Google.</p>
+          <p id="cloud-backup-status" class="field-hint" role="status" hidden></p>
+        </section>
       </div>
       <div id="restore-confirmation" hidden>
+        <label class="cloud-choice" id="cloud-version-choice" hidden>
+          Копия на Google Диске
+          <select id="cloud-backup-version"></select>
+        </label>
         <p id="restore-file-name" class="backup-filename"></p>
         <p id="restore-summary"></p>
         <p id="restore-warning">Текущие данные этого планировщика будут заменены данными из копии.</p>

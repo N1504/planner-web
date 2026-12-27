@@ -452,6 +452,38 @@ h3 { font-size: 1.05rem; }
   gap: .5rem;
 }
 
+#backup-options { margin-top: .75rem; }
+
+.cloud-backup {
+  display: grid;
+  gap: .5rem;
+  margin-top: .75rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--border);
+}
+
+.cloud-auto {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+
+.cloud-choice {
+  display: grid;
+  gap: .25rem;
+  margin-bottom: .65rem;
+}
+
+.cloud-choice select {
+  width: 100%;
+  padding: .35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--small-radius);
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
 .backup-filename {
   font-weight: 600;
   overflow-wrap: anywhere;
